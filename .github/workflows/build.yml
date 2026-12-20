@@ -1,0 +1,950 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Create the app files
+        run: |
+          mkdir -p proj/app/src/main/java/com/example/jeffrosmovies
+          cd proj
+
+          cat > settings.gradle << 'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "JeffrosMovies"
+          include ':app'
+          EOF
+
+          cat > build.gradle << 'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+
+          cat > app/build.gradle << 'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.example.jeffrosmovies'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.example.jeffrosmovies'
+                  minSdk 17
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+          dependencies {
+              implementation 'org.conscrypt:conscrypt-android:2.5.2'
+          }
+          EOF
+
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/strings.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Jeffro\'s Movies</string>
+          </resources>
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+              <application android:label="@string/app_name"
+                  android:icon="@drawable/ic_launcher">
+                  <activity android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          mkdir -p app/src/main/res/drawable-mdpi app/src/main/res/drawable-hdpi app/src/main/res/drawable-xhdpi app/src/main/res/drawable-xxhdpi app/src/main/res/drawable-xxxhdpi
+
+          python3 - << 'PYEOF'
+          import zlib, struct, math
+
+          def rr(x, y, x0, y0, x1, y1, r):
+              if x < x0 or x > x1 or y < y0 or y > y1:
+                  return False
+              cx = min(max(x, x0 + r), x1 - r)
+              cy = min(max(y, y0 + r), y1 - r)
+              return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
+
+          def sample(x, y):
+              if not rr(x, y, 0.02, 0.02, 0.98, 0.98, 0.2):
+                  return (0, 0, 0, 0)
+              d = math.hypot(x - 0.5, y - 0.5)
+              for k in range(6):
+                  a = k * math.pi / 3
+                  hx = 0.5 + 0.2 * math.cos(a)
+                  hy = 0.5 + 0.2 * math.sin(a)
+                  if math.hypot(x - hx, y - hy) <= 0.07:
+                      return (22, 24, 44, 255)
+              if d <= 0.06:
+                  return (22, 24, 44, 255)
+              if d <= 0.34:
+                  return (255, 200, 40, 255)
+              if d <= 0.38:
+                  return (215, 30, 40, 255)
+              return (22, 24, 44, 255)
+
+          def chunk(t, d):
+              c = struct.pack('>I', len(d)) + t + d
+              return c + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+
+          def make(size, path):
+              ss = 3
+              rows = []
+              for py in range(size):
+                  row = bytearray([0])
+                  for px in range(size):
+                      r = g = b = a = 0
+                      for sy in range(ss):
+                          for sx in range(ss):
+                              x = (px + (sx + 0.5) / ss) / size
+                              y = (py + (sy + 0.5) / ss) / size
+                              cr, cg, cb, ca = sample(x, y)
+                              r += cr * ca
+                              g += cg * ca
+                              b += cb * ca
+                              a += ca
+                      if a > 0:
+                          row += bytes([int(r / a), int(g / a), int(b / a), int(a / (ss * ss))])
+                      else:
+                          row += bytes([0, 0, 0, 0])
+                  rows.append(bytes(row))
+              raw = b''.join(rows)
+              data = (b'\x89PNG\r\n\x1a\n'
+                      + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 6, 0, 0, 0))
+                      + chunk(b'IDAT', zlib.compress(raw, 9))
+                      + chunk(b'IEND', b''))
+              open(path, 'wb').write(data)
+
+          base = 'app/src/main/res/'
+          make(48, base + 'drawable-mdpi/ic_launcher.png')
+          make(72, base + 'drawable-hdpi/ic_launcher.png')
+          make(96, base + 'drawable-xhdpi/ic_launcher.png')
+          make(144, base + 'drawable-xxhdpi/ic_launcher.png')
+          make(192, base + 'drawable-xxxhdpi/ic_launcher.png')
+          PYEOF
+
+          cat > app/src/main/java/com/example/jeffrosmovies/MainActivity.java << 'EOF'
+          package com.example.jeffrosmovies;
+
+          import android.app.Activity;
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.graphics.Typeface;
+          import android.media.MediaScannerConnection;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.text.Html;
+          import android.view.KeyEvent;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.view.inputmethod.EditorInfo;
+          import android.view.inputmethod.InputMethodManager;
+          import android.widget.AdapterView;
+          import android.widget.ArrayAdapter;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.ListView;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.TextView.OnEditorActionListener;
+          import android.widget.Toast;
+
+          import org.conscrypt.Conscrypt;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.io.ByteArrayOutputStream;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStreamWriter;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.net.URLEncoder;
+          import java.security.KeyStore;
+          import java.security.Provider;
+          import java.util.ArrayList;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Set;
+
+          import javax.net.ssl.HttpsURLConnection;
+          import javax.net.ssl.SSLContext;
+          import javax.net.ssl.SSLSocketFactory;
+          import javax.net.ssl.TrustManagerFactory;
+
+          public class MainActivity extends Activity {
+
+              static final String COLLECTIONS =
+                      "feature_films OR classic_tv OR animationandcartoons OR silent_films"
+                      + " OR SciFi_Horror OR film_noir OR comedy_films OR prelinger";
+
+              SharedPreferences prefs;
+
+              EditText box;
+              Button go;
+              TextView status;
+              ListView listView;
+              ArrayAdapter<String> adapter;
+              List<String> lines = new ArrayList<String>();
+              List<JSONObject> docs = new ArrayList<JSONObject>();
+
+              LinearLayout searchScreen;
+              ScrollView detailScreen;
+              ImageView poster;
+              TextView title, meta;
+              Button dlBtn, skipBtn;
+
+              boolean inDetail = false;
+              int token = 0;
+              int currentIndex = -1;
+              String currentId = "";
+              String currentTitle = "";
+              String infoText = "";
+              volatile byte[] thumbBytes = null;
+              volatile String videoUrl = null;
+              volatile String videoName = null;
+              volatile long videoSize = 0;
+
+              volatile boolean downloading = false;
+              volatile boolean cancelRequested = false;
+              String progressText = "";
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  prefs = getSharedPreferences("jm", MODE_PRIVATE);
+
+                  // ----- search screen -----
+                  searchScreen = new LinearLayout(this);
+                  searchScreen.setOrientation(LinearLayout.VERTICAL);
+                  searchScreen.setPadding(20, 20, 20, 20);
+
+                  LinearLayout row = new LinearLayout(this);
+                  row.setOrientation(LinearLayout.HORIZONTAL);
+                  box = new EditText(this);
+                  box.setHint("Type a movie or show name");
+                  box.setSingleLine(true);
+                  box.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+                  go = new Button(this);
+                  go.setText("Search");
+                  row.addView(box, new LinearLayout.LayoutParams(0,
+                          LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                  row.addView(go, new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.WRAP_CONTENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT));
+                  searchScreen.addView(row);
+
+                  status = new TextView(this);
+                  status.setTextSize(16);
+                  status.setPadding(10, 15, 10, 15);
+                  status.setText("Searches free, legal movies on the Internet Archive. "
+                          + "Type a name and press Search.");
+                  searchScreen.addView(status);
+
+                  listView = new ListView(this);
+                  adapter = new ArrayAdapter<String>(this,
+                          android.R.layout.simple_list_item_1, lines);
+                  listView.setAdapter(adapter);
+                  searchScreen.addView(listView, new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+                  Button resetBtn = new Button(this);
+                  resetBtn.setText("Reset disregarded");
+                  searchScreen.addView(resetBtn);
+
+                  // ----- detail screen -----
+                  detailScreen = new ScrollView(this);
+                  LinearLayout d = new LinearLayout(this);
+                  d.setOrientation(LinearLayout.VERTICAL);
+                  d.setPadding(30, 30, 30, 30);
+
+                  Button back = new Button(this);
+                  back.setText("< Back to results");
+                  d.addView(back);
+
+                  poster = new ImageView(this);
+                  poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                  poster.setAdjustViewBounds(true);
+                  LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, 600);
+                  pp.topMargin = 20;
+                  d.addView(poster, pp);
+
+                  LinearLayout btnRow = new LinearLayout(this);
+                  btnRow.setOrientation(LinearLayout.HORIZONTAL);
+                  dlBtn = new Button(this);
+                  dlBtn.setText("Download");
+                  skipBtn = new Button(this);
+                  skipBtn.setText("Disregard");
+                  btnRow.addView(dlBtn, new LinearLayout.LayoutParams(0,
+                          LinearLayout.LayoutParams.WRAP_CONTENT, 2f));
+                  btnRow.addView(skipBtn, new LinearLayout.LayoutParams(0,
+                          LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                  d.addView(btnRow);
+
+                  title = new TextView(this);
+                  title.setTextSize(26);
+                  title.setTypeface(null, Typeface.BOLD);
+                  title.setPadding(0, 20, 0, 10);
+                  d.addView(title);
+
+                  meta = new TextView(this);
+                  meta.setTextSize(17);
+                  meta.setPadding(0, 0, 0, 20);
+                  d.addView(meta);
+
+                  detailScreen.addView(d);
+
+                  setContentView(searchScreen);
+
+                  go.setOnClickListener(new View.OnClickListener() {
+                      public void onClick(View v) {
+                          doSearch();
+                      }
+                  });
+
+                  box.setOnEditorActionListener(new OnEditorActionListener() {
+                      public boolean onEditorAction(TextView v, int actionId, KeyEvent e) {
+                          doSearch();
+                          return true;
+                      }
+                  });
+
+                  resetBtn.setOnClickListener(new View.OnClickListener() {
+                      public void onClick(View v) {
+                          prefs.edit().remove("gone").apply();
+                          toast("Disregarded movies will show up again in new searches.");
+                      }
+                  });
+
+                  back.setOnClickListener(new View.OnClickListener() {
+                      public void onClick(View v) {
+                          goBack();
+                      }
+                  });
+
+                  dlBtn.setOnClickListener(new View.OnClickListener() {
+                      public void onClick(View v) {
+                          if (downloading) {
+                              cancelRequested = true;
+                              toast("Cancelling ...");
+                          } else {
+                              startDownload();
+                          }
+                      }
+                  });
+
+                  skipBtn.setOnClickListener(new View.OnClickListener() {
+                      public void onClick(View v) {
+                          disregard();
+                      }
+                  });
+
+                  listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                      public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                          showDetail(pos);
+                      }
+                  });
+              }
+
+              void toast(String s) {
+                  Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+              }
+
+              // ----- navigation -----
+
+              void goBack() {
+                  inDetail = false;
+                  token++;
+                  setContentView(searchScreen);
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (inDetail) {
+                      goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+
+              // ----- helpers -----
+
+              static String str(Object o) {
+                  if (o == null) return "";
+                  if (o instanceof JSONArray) {
+                      JSONArray a = (JSONArray) o;
+                      StringBuilder sb = new StringBuilder();
+                      for (int i = 0; i < a.length(); i++) {
+                          if (i > 0) sb.append(", ");
+                          sb.append(a.optString(i));
+                      }
+                      return sb.toString();
+                  }
+                  return String.valueOf(o);
+              }
+
+              static String enc(String s) throws Exception {
+                  return URLEncoder.encode(s, "UTF-8").replace("+", "%20");
+              }
+
+              static String niceSize(long b) {
+                  if (b >= 1024L * 1024L * 1024L) {
+                      return String.format("%.1f GB", b / (1024.0 * 1024.0 * 1024.0));
+                  }
+                  return (b / (1024L * 1024L)) + " MB";
+              }
+
+              Set<String> goneSet() {
+                  return new HashSet<String>(prefs.getStringSet("gone", new HashSet<String>()));
+              }
+
+              // ----- search -----
+
+              void doSearch() {
+                  final String raw = box.getText().toString().trim();
+                  String clean = raw.replaceAll("[^A-Za-z0-9 ]", " ").trim();
+                  if (clean.length() == 0) {
+                      status.setText("Please type a name first.");
+                      return;
+                  }
+                  String[] words = clean.split("\\s+");
+                  StringBuilder terms = new StringBuilder();
+                  for (int i = 0; i < words.length; i++) {
+                      if (i > 0) terms.append(" AND ");
+                      terms.append(words[i]);
+                  }
+                  final String query = "(" + terms + ") AND mediatype:movies AND collection:("
+                          + COLLECTIONS + ")";
+
+                  InputMethodManager imm = (InputMethodManager)
+                          getSystemService(Context.INPUT_METHOD_SERVICE);
+                  imm.hideSoftInputFromWindow(box.getWindowToken(), 0);
+
+                  status.setText("Searching for \"" + raw + "\" ...");
+                  go.setEnabled(false);
+                  final Set<String> gone = goneSet();
+
+                  new Thread(new Runnable() {
+                      public void run() {
+                          String err = null;
+                          final List<JSONObject> found = new ArrayList<JSONObject>();
+                          try {
+                              String url = "https://archive.org/advancedsearch.php?q=" + enc(query)
+                                      + "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=year"
+                                      + "&fl%5B%5D=creator&sort%5B%5D=downloads%20desc"
+                                      + "&rows=40&page=1&output=json";
+                              String text = new String(fetch(url), "UTF-8");
+                              JSONArray arr = new JSONObject(text).getJSONObject("response")
+                                      .getJSONArray("docs");
+                              for (int i = 0; i < arr.length(); i++) {
+                                  JSONObject o = arr.getJSONObject(i);
+                                  String id = o.optString("identifier");
+                                  if (id.length() == 0 || gone.contains(id)) continue;
+                                  found.add(o);
+                              }
+                          } catch (Exception e) {
+                              err = e.getMessage();
+                          }
+                          final String error = err;
+                          runOnUiThread(new Runnable() {
+                              public void run() {
+                                  go.setEnabled(true);
+                                  docs.clear();
+                                  lines.clear();
+                                  if (error != null) {
+                                      status.setText("Could not search.\n" + error);
+                                  } else if (found.size() == 0) {
+                                      status.setText("Nothing found. Try another name "
+                                              + "(or you disregarded them all).");
+                                  } else {
+                                      for (JSONObject o : found) {
+                                          docs.add(o);
+                                          String line = str(o.opt("title"));
+                                          String yr = str(o.opt("year"));
+                                          if (yr.length() > 0) line += " (" + yr + ")";
+                                          String who = str(o.opt("creator"));
+                                          if (who.length() > 0) line += "\n" + who;
+                                          lines.add(line);
+                                      }
+                                      status.setText(found.size() + " result(s). Tap one for details.");
+                                  }
+                                  adapter.notifyDataSetChanged();
+                              }
+                          });
+                      }
+                  }).start();
+              }
+
+              // ----- detail screen -----
+
+              void refreshDlBtn() {
+                  if (downloading) {
+                      dlBtn.setText(progressText + " - tap to cancel");
+                  } else if (videoUrl != null) {
+                      dlBtn.setText("Download video + pic + info (" + niceSize(videoSize) + ")");
+                  } else {
+                      dlBtn.setText("Download pic + info");
+                  }
+              }
+
+              void showDetail(int pos) {
+                  if (pos < 0 || pos >= docs.size()) return;
+                  currentIndex = pos;
+                  JSONObject o = docs.get(pos);
+                  currentId = o.optString("identifier");
+                  currentTitle = str(o.opt("title"));
+                  String yr = str(o.opt("year"));
+                  if (yr.length() > 0) currentTitle += " (" + yr + ")";
+                  title.setText(currentTitle);
+
+                  infoText = currentTitle;
+                  meta.setText("Loading details ...");
+                  poster.setImageBitmap(null);
+                  thumbBytes = null;
+                  videoUrl = null;
+                  videoName = null;
+                  videoSize = 0;
+                  refreshDlBtn();
+
+                  inDetail = true;
+                  setContentView(detailScreen);
+                  detailScreen.scrollTo(0, 0);
+
+                  final int tk = ++token;
+                  final String id = currentId;
+                  final String ttl = currentTitle;
+
+                  // picture
+                  new Thread(new Runnable() {
+                      public void run() {
+                          try {
+                              final byte[] data = fetch("https://archive.org/services/img/" + id);
+                              final Bitmap bmp = BitmapFactory.decodeByteArray(
+                                      data, 0, data.length);
+                              runOnUiThread(new Runnable() {
+                                  public void run() {
+                                      if (tk == token && bmp != null) {
+                                          poster.setImageBitmap(bmp);
+                                          thumbBytes = data;
+                                      }
+                                  }
+                              });
+                          } catch (Exception e) {
+                          }
+                      }
+                  }).start();
+
+                  // details and video file
+                  new Thread(new Runnable() {
+                      public void run() {
+                          String detail;
+                          String foundUrl = null;
+                          String foundName = null;
+                          long foundSize = 0;
+                          try {
+                              JSONObject root = new JSONObject(new String(
+                                      fetch("https://archive.org/metadata/" + id), "UTF-8"));
+                              JSONObject md = root.optJSONObject("metadata");
+                              StringBuilder sb = new StringBuilder();
+                              if (md != null) {
+                                  String creator = str(md.opt("creator"));
+                                  if (creator.length() > 0) {
+                                      sb.append("Creator: ").append(creator).append("\n");
+                                  }
+                                  String rt = str(md.opt("runtime"));
+                                  if (rt.length() > 0) sb.append("Length: ").append(rt).append("\n");
+                                  String lic = str(md.opt("licenseurl"));
+                                  if (lic.length() > 0) {
+                                      sb.append("License: ").append(lic).append("\n");
+                                  } else {
+                                      sb.append("License: none listed (the Archive hosts public"
+                                              + " domain and freely shared items - check it)\n");
+                                  }
+                                  String desc = str(md.opt("description"));
+                                  desc = Html.fromHtml(desc).toString().trim();
+                                  desc = desc.replaceAll("\n{3,}", "\n\n");
+                                  if (desc.length() > 1200) desc = desc.substring(0, 1200) + " ...";
+                                  if (desc.length() == 0) desc = "No summary available.";
+                                  sb.append("\nSummary:\n").append(desc).append("\n");
+                              }
+
+                              JSONArray files = root.optJSONArray("files");
+                              if (files != null) {
+                                  for (int i = 0; i < files.length(); i++) {
+                                      JSONObject f = files.optJSONObject(i);
+                                      if (f == null) continue;
+                                      String name = f.optString("name");
+                                      String low = name.toLowerCase();
+                                      if (!(low.endsWith(".mp4") || low.endsWith(".m4v"))) continue;
+                                      long size = 0;
+                                      try {
+                                          size = Long.parseLong(f.optString("size"));
+                                      } catch (Exception e) {
+                                      }
+                                      if (size < 200000L) continue;
+                                      if (foundName == null || size < foundSize) {
+                                          foundName = name;
+                                          foundSize = size;
+                                      }
+                                  }
+                              }
+                              if (foundName != null) {
+                                  String[] parts = foundName.split("/");
+                                  StringBuilder path = new StringBuilder();
+                                  for (int i = 0; i < parts.length; i++) {
+                                      if (i > 0) path.append("/");
+                                      path.append(enc(parts[i]));
+                                  }
+                                  foundUrl = "https://archive.org/download/" + id + "/" + path;
+                                  sb.append("\nVideo file: ").append(foundName).append(" (")
+                                          .append(niceSize(foundSize)).append(")");
+                              } else {
+                                  sb.append("\nNo .mp4 version found, so only the picture and"
+                                          + " info can be saved.");
+                              }
+                              detail = sb.toString();
+                          } catch (Exception e) {
+                              detail = "(Details could not be loaded: " + e.getMessage() + ")";
+                          }
+                          final String full = ttl + "\n\n" + detail
+                                  + "\n\nhttps://archive.org/details/" + id;
+                          final String shown = detail;
+                          final String fu = foundUrl;
+                          final String fn = foundName;
+                          final long fs = foundSize;
+                          runOnUiThread(new Runnable() {
+                              public void run() {
+                                  if (tk == token) {
+                                      infoText = full;
+                                      meta.setText(shown);
+                                      videoUrl = fu;
+                                      videoName = fn;
+                                      videoSize = fs;
+                                      refreshDlBtn();
+                                  }
+                              }
+                          });
+                      }
+                  }).start();
+              }
+
+              // ----- disregard -----
+
+              void disregard() {
+                  if (currentId.length() == 0) return;
+                  Set<String> s = goneSet();
+                  s.add(currentId);
+                  prefs.edit().putStringSet("gone", s).apply();
+                  if (currentIndex >= 0 && currentIndex < docs.size()) {
+                      docs.remove(currentIndex);
+                      lines.remove(currentIndex);
+                      adapter.notifyDataSetChanged();
+                  }
+                  toast("Disregarded. It won't show up in searches again.");
+                  goBack();
+              }
+
+              // ----- saving to the tablet -----
+
+              File saveDir() {
+                  File dir = new File(Environment.getExternalStoragePublicDirectory(
+                          Environment.DIRECTORY_DOWNLOADS), "JeffrosMovies");
+                  dir.mkdirs();
+                  return dir;
+              }
+
+              String baseName() {
+                  String base = currentTitle.replaceAll("[^A-Za-z0-9 ()._-]", "_");
+                  if (base.length() > 60) base = base.substring(0, 60);
+                  return base;
+              }
+
+              boolean saveSmallFiles(File dir, String base) {
+                  try {
+                      List<String> paths = new ArrayList<String>();
+                      byte[] pb = thumbBytes;
+                      if (pb != null) {
+                          File jpg = new File(dir, base + ".jpg");
+                          FileOutputStream fo = new FileOutputStream(jpg);
+                          fo.write(pb);
+                          fo.close();
+                          paths.add(jpg.getAbsolutePath());
+                      }
+                      File txt = new File(dir, base + ".txt");
+                      OutputStreamWriter w = new OutputStreamWriter(
+                              new FileOutputStream(txt), "UTF-8");
+                      w.write(infoText);
+                      w.close();
+                      paths.add(txt.getAbsolutePath());
+                      MediaScannerConnection.scanFile(this,
+                              paths.toArray(new String[paths.size()]), null, null);
+                      return true;
+                  } catch (Exception e) {
+                      toast("Save failed: " + e.getMessage());
+                      return false;
+                  }
+              }
+
+              void startDownload() {
+                  if (currentTitle.length() == 0) return;
+                  final File dir = saveDir();
+                  final String base = baseName();
+                  boolean ok = saveSmallFiles(dir, base);
+                  final String url = videoUrl;
+                  if (url == null) {
+                      if (ok) toast("Saved picture and info to Download/JeffrosMovies");
+                      return;
+                  }
+                  long free = dir.getUsableSpace();
+                  if (videoSize > 0 && free > 0 && free < videoSize + 50L * 1024L * 1024L) {
+                      toast("Not enough free space. Need " + niceSize(videoSize)
+                              + ", have " + niceSize(free) + ".");
+                      return;
+                  }
+                  final long expected = videoSize;
+                  final String lowName = videoName == null ? "" : videoName.toLowerCase();
+                  final String ext = lowName.endsWith(".m4v") ? ".m4v" : ".mp4";
+                  final File target = new File(dir, base + ext);
+
+                  downloading = true;
+                  cancelRequested = false;
+                  progressText = "Starting download ...";
+                  refreshDlBtn();
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  toast("Downloading. Keep the app open until it says finished.");
+
+                  new Thread(new Runnable() {
+                      public void run() {
+                          String result;
+                          File part = new File(target.getAbsolutePath() + ".part");
+                          try {
+                              downloadTo(url, part, expected);
+                              if (target.exists()) target.delete();
+                              if (!part.renameTo(target)) throw new Exception("could not rename file");
+                              MediaScannerConnection.scanFile(MainActivity.this,
+                                      new String[]{target.getAbsolutePath()}, null, null);
+                              result = "Download finished: Download/JeffrosMovies/" + target.getName();
+                          } catch (Exception e) {
+                              part.delete();
+                              if (cancelRequested) {
+                                  result = "Download cancelled.";
+                              } else {
+                                  result = "Download failed: " + e.getMessage();
+                              }
+                          }
+                          final String msg = result;
+                          runOnUiThread(new Runnable() {
+                              public void run() {
+                                  downloading = false;
+                                  cancelRequested = false;
+                                  getWindow().clearFlags(
+                                          WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                                  refreshDlBtn();
+                                  toast(msg);
+                              }
+                          });
+                      }
+                  }).start();
+              }
+
+              void downloadTo(String u, File out, long expected) throws Exception {
+                  String cur = u;
+                  HttpURLConnection c = null;
+                  for (int i = 0; i < 8; i++) {
+                      c = (HttpURLConnection) new URL(cur).openConnection();
+                      if (c instanceof HttpsURLConnection) {
+                          ((HttpsURLConnection) c).setSSLSocketFactory(ssl());
+                      }
+                      c.setConnectTimeout(20000);
+                      c.setReadTimeout(40000);
+                      c.setInstanceFollowRedirects(false);
+                      c.setRequestProperty("User-Agent", "JeffrosMovies/1.0");
+                      int code = c.getResponseCode();
+                      if (code >= 300 && code < 400) {
+                          String loc = c.getHeaderField("Location");
+                          c.disconnect();
+                          if (loc == null) throw new Exception("Bad redirect");
+                          cur = new URL(new URL(cur), loc).toString();
+                          c = null;
+                          continue;
+                      }
+                      if (code != 200) {
+                          c.disconnect();
+                          throw new Exception("HTTP " + code);
+                      }
+                      break;
+                  }
+                  if (c == null) throw new Exception("Too many redirects");
+
+                  long total = expected;
+                  try {
+                      long cl = Long.parseLong(c.getHeaderField("Content-Length"));
+                      if (cl > 0) total = cl;
+                  } catch (Exception e) {
+                  }
+
+                  InputStream in = c.getInputStream();
+                  FileOutputStream fo = new FileOutputStream(out);
+                  byte[] buf = new byte[32768];
+                  long got = 0;
+                  long lastUi = 0;
+                  try {
+                      int n;
+                      while ((n = in.read(buf)) > 0) {
+                          if (cancelRequested) throw new Exception("cancelled");
+                          fo.write(buf, 0, n);
+                          got += n;
+                          long now = System.currentTimeMillis();
+                          if (now - lastUi > 700) {
+                              lastUi = now;
+                              final String t;
+                              if (total > 0) {
+                                  t = "Downloading " + (got * 100 / total) + "% ("
+                                          + niceSize(got) + " of " + niceSize(total) + ")";
+                              } else {
+                                  t = "Downloading " + niceSize(got);
+                              }
+                              runOnUiThread(new Runnable() {
+                                  public void run() {
+                                      progressText = t;
+                                      refreshDlBtn();
+                                  }
+                              });
+                          }
+                      }
+                  } finally {
+                      try { fo.close(); } catch (Exception e) {}
+                      try { in.close(); } catch (Exception e) {}
+                      c.disconnect();
+                  }
+                  if (total > 0 && got < total) throw new Exception("connection dropped early");
+              }
+
+              // ----- networking (uses Conscrypt for modern TLS) -----
+
+              static SSLSocketFactory sslFactory;
+
+              static synchronized SSLSocketFactory ssl() throws Exception {
+                  if (sslFactory == null) {
+                      Provider p = Conscrypt.newProvider();
+                      TrustManagerFactory tmf = TrustManagerFactory.getInstance(
+                              TrustManagerFactory.getDefaultAlgorithm());
+                      tmf.init((KeyStore) null);
+                      SSLContext sc = SSLContext.getInstance("TLSv1.2", p);
+                      sc.init(null, tmf.getTrustManagers(), null);
+                      sslFactory = sc.getSocketFactory();
+                  }
+                  return sslFactory;
+              }
+
+              static byte[] fetch(String u) throws Exception {
+                  String cur = u;
+                  for (int i = 0; i < 6; i++) {
+                      HttpURLConnection c = (HttpURLConnection) new URL(cur).openConnection();
+                      if (c instanceof HttpsURLConnection) {
+                          ((HttpsURLConnection) c).setSSLSocketFactory(ssl());
+                      }
+                      c.setConnectTimeout(15000);
+                      c.setReadTimeout(30000);
+                      c.setInstanceFollowRedirects(false);
+                      c.setRequestProperty("User-Agent", "JeffrosMovies/1.0");
+                      int code = c.getResponseCode();
+                      if (code >= 300 && code < 400) {
+                          String loc = c.getHeaderField("Location");
+                          c.disconnect();
+                          if (loc == null) throw new Exception("Bad redirect");
+                          cur = new URL(new URL(cur), loc).toString();
+                          continue;
+                      }
+                      if (code != 200) {
+                          c.disconnect();
+                          throw new Exception("HTTP " + code);
+                      }
+                      InputStream in = c.getInputStream();
+                      ByteArrayOutputStream out = new ByteArrayOutputStream();
+                      byte[] buf = new byte[8192];
+                      int n;
+                      while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                      in.close();
+                      c.disconnect();
+                      return out.toByteArray();
+                  }
+                  throw new Exception("Too many redirects");
+              }
+          }
+          EOF
+
+      - name: Build APK
+        working-directory: proj
+        run: |
+          for i in 1 2 3; do
+            gradle assembleDebug --no-daemon && exit 0
+            echo "Try $i failed, waiting 90 seconds..."
+            sleep 90
+          done
+          exit 1
+
+      - name: Publish APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Jeffros Movies build ${{ github.run_number }}
+          files: proj/app/build/outputs/apk/debug/app-debug.apk
